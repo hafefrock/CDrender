@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       frames:
-        description: "Jumlah frame (30 fps, 150 = 5 detik)"
-        default: "150"
+        description: "Jumlah frame (30 fps, 450 = 15 detik)"
+        default: "450"
 
 jobs:
   render:
@@ -55,4 +55,3 @@ jobs:
           name: video
           path: out.mp4
           retention-days: 30
-          
