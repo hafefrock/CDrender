@@ -1,0 +1,8 @@
+.godot/
+godot-cpp/
+bin/
+*.os
+*.obj
+.sconsign.dblite
+out.avi
+out.mp4
