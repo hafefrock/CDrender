@@ -24,10 +24,14 @@ var car: Node3D
 var wheels: Array[Node3D] = []
 var cam: Camera3D
 var fade: ColorRect
-var window_mat: StandardMaterial3D
+var window_mat: ShaderMaterial
 var door_light: OmniLight3D
-var win_dark: StandardMaterial3D
-var win_lit: StandardMaterial3D
+var win_dark: ShaderMaterial
+var win_lit: ShaderMaterial
+var toon_shader: Shader
+var outline_mat: ShaderMaterial
+var outline_box_mat: ShaderMaterial
+var eyes: Array[MeshInstance3D] = []
 
 
 func _ready() -> void:
@@ -35,15 +39,23 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("start="):
 			t = float(a.substr(6))
-	win_dark = _mat(Color(0.14, 0.2, 0.3), 0.2)
+	toon_shader = load("res://shaders/toon.gdshader")
+	outline_mat = ShaderMaterial.new()
+	outline_mat.shader = load("res://shaders/outline.gdshader")
+	outline_box_mat = ShaderMaterial.new()
+	outline_box_mat.shader = outline_mat.shader
+	outline_box_mat.set_shader_parameter("box_mode", true)
+	win_dark = _mat(Color(0.42, 0.52, 0.68), 0.2)
 	win_lit = _mat(Color(1.0, 0.85, 0.55), 0.5, 1.2, Color(1.0, 0.8, 0.45))
 	_build_environment()
 	_build_street()
 	_build_city()
 	_build_house()
 	_build_robot()
+	_build_clouds()
 	_build_car()
 	_build_camera()
+	_build_post()
 	_update(t)
 
 
@@ -56,14 +68,14 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------- helper
 
-func _mat(color: Color, rough := 0.7, emit := 0.0, emit_color := Color.BLACK) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = color
-	m.roughness = rough
-	if emit > 0.0:
-		m.emission_enabled = true
-		m.emission = emit_color
-		m.emission_energy_multiplier = emit
+func _mat(color: Color, _rough := 0.7, emit := 0.0, emit_color := Color.BLACK, outline := false, box := false) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = toon_shader
+	m.set_shader_parameter("albedo_color", color)
+	m.set_shader_parameter("emission_color", emit_color)
+	m.set_shader_parameter("emission_energy", emit)
+	if outline:
+		m.next_pass = outline_box_mat if box else outline_mat
 	return m
 
 
@@ -118,8 +130,10 @@ func _build_environment() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.35
+	# ambient ungu-biru -> bayangan berwarna seperti ilustrasi anime
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.62, 0.6, 0.86)
+	env.ambient_light_energy = 0.55
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.05
@@ -132,16 +146,16 @@ func _build_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-14, 35, 0)
 	sun.light_color = Color(1.0, 0.78, 0.55)
-	sun.light_energy = 0.85
+	sun.light_energy = 0.95
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 45.0
 	add_child(sun)
 
 
 func _build_street() -> void:
-	_box(self, Vector3(90, 0.2, 40), Vector3(0, -0.1, 0), _mat(Color(0.16, 0.17, 0.2), 0.9))
-	_box(self, Vector3(90, SIDEWALK_Y, 2.5), Vector3(0, SIDEWALK_Y * 0.5, -2.75), _mat(Color(0.6, 0.6, 0.63), 0.85))
-	var white := _mat(Color(0.92, 0.92, 0.9), 0.8)
+	_box(self, Vector3(90, 0.2, 40), Vector3(0, -0.1, 0), _mat(Color(0.38, 0.4, 0.5), 0.9))
+	_box(self, Vector3(90, SIDEWALK_Y, 2.5), Vector3(0, SIDEWALK_Y * 0.5, -2.75), _mat(Color(0.6, 0.6, 0.63), 0.85, 0.0, Color.BLACK, true, true))
+	var white := _mat(Color(0.95, 0.93, 0.85), 0.8)
 	for i in range(-16, 16):
 		_box(self, Vector3(1.4, 0.02, 0.12), Vector3(i * 3.0, 0.01, 2.0), white)
 
@@ -188,7 +202,7 @@ func _build_city() -> void:
 
 
 func _make_building(cx: float, w: float, h: float, color: Color, rng: RandomNumberGenerator) -> void:
-	_box(self, Vector3(w, h, 6.0), Vector3(cx, h * 0.5, -7.0), _mat(color, 0.85))
+	_box(self, Vector3(w, h, 6.0), Vector3(cx, h * 0.5, -7.0), _mat(color, 0.85, 0.0, Color.BLACK, true, true))
 	var cols := int(w / 1.3)
 	var y := 2.0
 	while y < h - 0.8:
@@ -201,16 +215,13 @@ func _make_building(cx: float, w: float, h: float, color: Color, rng: RandomNumb
 
 
 func _build_house() -> void:
-	_box(self, Vector3(5.0, 6.5, 6.0), Vector3(DOOR_X, 3.25, -7.0), _mat(Color(0.92, 0.82, 0.66), 0.85))
+	_box(self, Vector3(5.0, 6.5, 6.0), Vector3(DOOR_X, 3.25, -7.0), _mat(Color(0.92, 0.82, 0.66), 0.85, 0.0, Color.BLACK, true, true))
 	_box(self, Vector3(1.1, 2.1, 0.12), Vector3(DOOR_X, 1.05, -3.95), _mat(Color(0.2, 0.38, 0.42), 0.5))
 	_sphere(self, 0.05, Vector3(DOOR_X + 0.38, 1.0, -3.86), _mat(Color(0.9, 0.75, 0.3), 0.3))
 	_box(self, Vector3(1.8, 0.08, 0.9), Vector3(DOOR_X, 2.4, -3.55), _mat(Color(0.95, 0.5, 0.2), 0.6))
 
 	# Jendela di atas pintu: menyala saat paket sampai
-	window_mat = _mat(Color(0.14, 0.2, 0.3), 0.2)
-	window_mat.emission_enabled = true
-	window_mat.emission = Color(1.0, 0.8, 0.45)
-	window_mat.emission_energy_multiplier = 0.0
+	window_mat = _mat(Color(0.14, 0.2, 0.3), 0.2, 0.0, Color(1.0, 0.8, 0.45))
 	_box(self, Vector3(1.4, 1.0, 0.06), Vector3(DOOR_X, 3.6, -3.97), window_mat)
 	_box(self, Vector3(1.0, 0.9, 0.06), Vector3(DOOR_X - 1.6, 4.6, -3.97), win_dark)
 	_box(self, Vector3(1.0, 0.9, 0.06), Vector3(DOOR_X + 1.6, 4.6, -3.97), win_dark)
@@ -224,10 +235,14 @@ func _build_house() -> void:
 
 
 func _build_robot() -> void:
-	var white := _mat(Color(0.95, 0.95, 0.97), 0.35)
-	var dark := _mat(Color(0.2, 0.22, 0.27), 0.5)
-	var cyan := _mat(Color(0.1, 0.1, 0.1), 0.3, 2.0, Color(0.2, 0.9, 1.0))
-	var orange := _mat(Color(0.98, 0.55, 0.15), 0.5)
+	var white := _mat(Color(0.96, 0.95, 0.98), 0.35, 0.0, Color.BLACK, true)
+	var dark := _mat(Color(0.22, 0.24, 0.34), 0.5, 0.0, Color.BLACK, true)
+	var face := _mat(Color(0.1, 0.12, 0.22), 0.3, 0.0, Color.BLACK, true)
+	var eye_mat := _mat(Color(0.1, 0.1, 0.1), 0.3, 2.2, Color(0.35, 0.95, 1.0))
+	var shine := _mat(Color.WHITE, 0.3, 1.5, Color.WHITE)
+	var blush := _mat(Color(1.0, 0.55, 0.65), 0.5, 0.5, Color(1.0, 0.5, 0.6))
+	var orange := _mat(Color(0.98, 0.55, 0.15), 0.5, 0.0, Color.BLACK, true)
+	var orange_box := _mat(Color(0.98, 0.55, 0.15), 0.5, 0.0, Color.BLACK, true, true)
 
 	robot = Node3D.new()
 	add_child(robot)
@@ -235,46 +250,74 @@ func _build_robot() -> void:
 	upper = Node3D.new()
 	upper.position = Vector3(0, 0.7, 0)
 	robot.add_child(upper)
-	_capsule(upper, 0.34, 0.95, Vector3(0, 0.38, 0), white)
-	_box(upper, Vector3(0.34, 0.2, 0.04), Vector3(0, 0.45, -0.33), orange)
-	_sphere(upper, 0.3, Vector3(0, 1.05, 0), white)
-	_box(upper, Vector3(0.38, 0.14, 0.08), Vector3(0, 1.08, -0.28), cyan)
-	_cylinder(upper, 0.015, 0.25, Vector3(0, 1.45, 0), dark)
-	_sphere(upper, 0.045, Vector3(0, 1.6, 0), cyan)
+	_capsule(upper, 0.28, 0.8, Vector3(0, 0.32, 0), white)
+	_box(upper, Vector3(0.3, 0.16, 0.04), Vector3(0, 0.38, -0.27), orange_box)
+
+	# Kepala besar (proporsi chibi) dengan layar wajah, mata besar, dan pipi merona
+	_sphere(upper, 0.42, Vector3(0, 1.12, 0), white)
+	var plate := _sphere(upper, 0.34, Vector3(0, 1.1, -0.27), face)
+	plate.scale = Vector3(1.0, 0.85, 0.5)
+	for sx in [-1.0, 1.0]:
+		var eye := _sphere(upper, 0.07, Vector3(0.13 * sx, 1.12, -0.44), eye_mat)
+		eye.scale = Vector3(0.85, 1.25, 0.45)
+		eyes.append(eye)
+		_sphere(upper, 0.022, Vector3(0.115 * sx, 1.17, -0.465), shine)
+		var cheek := _sphere(upper, 0.05, Vector3(0.22 * sx, 1.04, -0.41), blush)
+		cheek.scale = Vector3(1.2, 0.7, 0.3)
+		var ear := _cylinder(upper, 0.14, 0.08, Vector3(0.43 * sx, 1.12, 0), orange)
+		ear.rotation_degrees = Vector3(0, 0, 90)
+	_cylinder(upper, 0.015, 0.22, Vector3(0, 1.64, 0), dark)
+	_sphere(upper, 0.05, Vector3(0, 1.77, 0), eye_mat)
 
 	arm_l = Node3D.new()
-	arm_l.position = Vector3(-0.44, 0.62, 0)
+	arm_l.position = Vector3(-0.4, 0.55, 0)
 	upper.add_child(arm_l)
-	_capsule(arm_l, 0.08, 0.6, Vector3(0, -0.3, 0), dark)
+	_capsule(arm_l, 0.075, 0.6, Vector3(0, -0.3, 0), white)
+	_sphere(arm_l, 0.095, Vector3(0, -0.56, 0), orange)
 	arm_r = Node3D.new()
-	arm_r.position = Vector3(0.44, 0.62, 0)
+	arm_r.position = Vector3(0.4, 0.55, 0)
 	upper.add_child(arm_r)
-	_capsule(arm_r, 0.08, 0.6, Vector3(0, -0.3, 0), dark)
+	_capsule(arm_r, 0.075, 0.6, Vector3(0, -0.3, 0), white)
+	_sphere(arm_r, 0.095, Vector3(0, -0.56, 0), orange)
 
 	leg_l = Node3D.new()
 	leg_l.position = Vector3(-0.17, 0.7, 0)
 	robot.add_child(leg_l)
-	_capsule(leg_l, 0.1, 0.7, Vector3(0, -0.35, 0), dark)
-	_box(leg_l, Vector3(0.2, 0.1, 0.32), Vector3(0, -0.66, -0.05), orange)
+	_capsule(leg_l, 0.09, 0.7, Vector3(0, -0.35, 0), dark)
+	_box(leg_l, Vector3(0.2, 0.1, 0.32), Vector3(0, -0.66, -0.05), orange_box)
 	leg_r = Node3D.new()
 	leg_r.position = Vector3(0.17, 0.7, 0)
 	robot.add_child(leg_r)
-	_capsule(leg_r, 0.1, 0.7, Vector3(0, -0.35, 0), dark)
-	_box(leg_r, Vector3(0.2, 0.1, 0.32), Vector3(0, -0.66, -0.05), orange)
+	_capsule(leg_r, 0.09, 0.7, Vector3(0, -0.35, 0), dark)
+	_box(leg_r, Vector3(0.2, 0.1, 0.32), Vector3(0, -0.66, -0.05), orange_box)
 
 	# Paket (dikontrol dari _update, bukan anak robot)
 	package = Node3D.new()
 	add_child(package)
-	_box(package, Vector3(0.62, 0.42, 0.42), Vector3.ZERO, orange)
-	var ribbon := _mat(Color(0.98, 0.95, 0.9), 0.5)
+	_box(package, Vector3(0.62, 0.42, 0.42), Vector3.ZERO, orange_box)
+	var ribbon := _mat(Color(0.98, 0.95, 0.9), 0.5, 0.0, Color.BLACK, true, true)
 	_box(package, Vector3(0.1, 0.44, 0.44), Vector3.ZERO, ribbon)
 	_box(package, Vector3(0.64, 0.44, 0.1), Vector3.ZERO, ribbon)
 
 
+func _build_clouds() -> void:
+	var cloud := _mat(Color(1.0, 0.92, 0.9), 0.9, 0.9, Color(1.0, 0.88, 0.85))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	for i in range(8):
+		var cx := rng.randf_range(-45.0, 45.0)
+		var cy := rng.randf_range(10.0, 20.0)
+		var cz := rng.randf_range(-70.0, -45.0)
+		for j in range(4):
+			var s := _sphere(self, rng.randf_range(3.0, 5.0), Vector3(cx + j * 3.4, cy + rng.randf_range(-0.8, 0.8), cz), cloud)
+			s.scale = Vector3(1.6, 0.55, 0.8)
+			s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 func _build_car() -> void:
-	var body := _mat(Color(0.15, 0.3, 0.55), 0.35)
+	var body := _mat(Color(0.25, 0.42, 0.68), 0.35)
 	var glass := _mat(Color(0.08, 0.1, 0.14), 0.15)
-	var tire := _mat(Color(0.08, 0.08, 0.09), 0.9)
+	var tire := _mat(Color(0.2, 0.2, 0.27), 0.9)
 	var head := _mat(Color(1, 1, 1), 0.3, 1.5, Color(1.0, 0.95, 0.8))
 	var tail := _mat(Color(0.8, 0.1, 0.1), 0.3, 1.2, Color(1.0, 0.1, 0.1))
 	car = Node3D.new()
@@ -305,6 +348,20 @@ func _build_camera() -> void:
 	fade.color = Color.BLACK
 	fade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(fade)
+
+
+func _build_post() -> void:
+	var q := QuadMesh.new()
+	q.size = Vector2(2, 2)
+	var post := MeshInstance3D.new()
+	post.mesh = q
+	post.extra_cull_margin = 16384.0
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/post.gdshader")
+	m.render_priority = 100
+	post.material_override = m
+	cam.add_child(post)
+	post.position = Vector3(0, 0, -1)
 
 
 # ---------------------------------------------------------------- animasi
@@ -352,14 +409,20 @@ func _update(time: float) -> void:
 	arm_r.rotation.x = carry * (1.0 - wave)
 	arm_r.rotation.z = wave * deg_to_rad(125.0 + sin((time - 10.9) * 11.0) * 20.0)
 
+	# --- ekspresi mata: berkedip, dan menyipit senang saat melambai
+	var blink := 0.1 if fmod(time, 3.2) < 0.12 else 1.0
+	var eye_y := lerpf(1.25, 0.45, wave) * blink
+	for e in eyes:
+		e.scale.y = eye_y
+
 	# --- paket
-	var held := robot.to_global(Vector3(0, 1.2, -0.52))
+	var held := robot.to_global(Vector3(0, 1.15, -0.54))
 	package.position = held.lerp(PLACE_POS, e1)
 	package.rotation.y = yaw * (1.0 - e1)
 
 	# --- lampu rumah menyala
 	var on := smoothstep(9.8, 10.6, time)
-	window_mat.emission_energy_multiplier = 2.5 * on
+	window_mat.set_shader_parameter("emission_energy", 1.2 * on)
 	door_light.light_energy = 2.2 * on
 
 	# --- mobil lewat di depan kamera pada shot 1
