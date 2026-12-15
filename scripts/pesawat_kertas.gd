@@ -12,7 +12,7 @@ const GIRL_POS := Vector3(0, 0, -1.5)
 const RELEASE_T := 8.0
 const FLIGHT := 6.4
 const HAND := 0.47
-const SKIN := Color(0.97, 0.79, 0.68)
+const SKIN := Color(0.95, 0.75, 0.65)
 
 var t := 0.0
 var toon_shader: Shader
@@ -35,6 +35,9 @@ var trail: Array[MeshInstance3D] = []
 var plane_p0: Vector3
 var cam: Camera3D
 var fade: ColorRect
+var sun: DirectionalLight3D
+var post_mat: ShaderMaterial
+var motes: Array[MeshInstance3D] = []
 
 
 func _ready() -> void:
@@ -56,7 +59,7 @@ func _ready() -> void:
 	_build_environment()
 	_build_roof()
 	_build_city()
-	_build_clouds()
+	_build_motes()
 	_build_girl()
 	_build_plane()
 	_build_camera()
@@ -124,13 +127,19 @@ func _cylinder(parent: Node, radius: float, height: float, pos: Vector3, m: Mate
 # ---------------------------------------------------------------- dunia
 
 func _build_environment() -> void:
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.3, 0.35, 0.7)
-	sky_mat.sky_horizon_color = Color(1.0, 0.62, 0.5)
-	sky_mat.ground_horizon_color = Color(1.0, 0.62, 0.5)
-	sky_mat.ground_bottom_color = Color(0.45, 0.3, 0.45)
-	sky_mat.sun_angle_max = 25.0
-	sky_mat.sun_curve = 0.12
+	# Matahari rendah di depan gadis (arah -Z), menyinari wajahnya dari depan
+	sun = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-8, 205, 0)
+	sun.light_color = Color(1.0, 0.72, 0.52)
+	sun.light_energy = 1.0
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 30.0
+	add_child(sun)
+
+	# Langit senja buatan sendiri (gradasi + awan cel-shaded + piringan matahari)
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky.gdshader")
+	sky_mat.set_shader_parameter("sun_dir", sun.basis.z)
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 
@@ -144,18 +153,27 @@ func _build_environment() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.05
 	env.adjustment_saturation = 1.15
+	# kabut senja: gedung jauh memudar ke warna hangat (kesan kedalaman)
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.9, 0.55, 0.65)
+	env.fog_density = 0.0045
+	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
-	# Matahari rendah di depan gadis (arah -Z), menyinari wajahnya dari depan
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-8, 205, 0)
-	sun.light_color = Color(1.0, 0.72, 0.52)
-	sun.light_energy = 1.0
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 30.0
-	add_child(sun)
+
+func _build_motes() -> void:
+	# debu/kelopak yang melayang tertimpa cahaya senja (jadi berkilau lewat bloom)
+	var mote := _mat(Color(1.0, 0.9, 0.7), 0.5, 1.6, Color(1.0, 0.85, 0.6))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 33
+	for i in range(40):
+		var m := _sphere(self, rng.randf_range(0.012, 0.03), Vector3.ZERO, mote)
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		m.set_meta("base", Vector3(rng.randf_range(-4.0, 4.0), rng.randf_range(0.4, 3.2), rng.randf_range(-4.5, 1.5)))
+		m.set_meta("ph", rng.randf_range(0.0, TAU))
+		motes.append(m)
 
 
 func _build_roof() -> void:
@@ -205,25 +223,11 @@ func _build_city() -> void:
 			var m := _mat(col, 0.9, 0.0, Color.BLACK, true, true)
 			m.set_shader_parameter("window_grid", Vector2(float(int(w / 1.7)), float(int(h / 2.4))))
 			m.set_shader_parameter("window_dark", Color(0.4, 0.42, 0.65).lerp(haze, k * 0.7))
-			m.set_shader_parameter("window_lit_ratio", 0.22 - k * 0.1)
+			m.set_shader_parameter("window_lit_ratio", 0.32 - k * 0.12)
 			_box(self, Vector3(w, h, 8.0), Vector3(x + w * 0.5, top - h * 0.5, z), m)
 			x += w + rng.randf_range(0.3, 1.5)
 	# dasar kota (supaya celah antar gedung tidak kosong)
 	_box(self, Vector3(500, 1, 400), Vector3(0, -45.5, -100), _mat(Color(0.55, 0.4, 0.55), 1.0))
-
-
-func _build_clouds() -> void:
-	var cloud := _mat(Color(1.0, 0.86, 0.84), 0.9, 0.9, Color(1.0, 0.8, 0.78))
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 9
-	for i in range(10):
-		var cx := rng.randf_range(-80.0, 80.0)
-		var cy := rng.randf_range(8.0, 30.0)
-		var cz := rng.randf_range(-150.0, -105.0)
-		for j in range(5):
-			var s := _sphere(self, rng.randf_range(4.0, 7.0), Vector3(cx + j * 4.5, cy + rng.randf_range(-1.0, 1.0), cz), cloud)
-			s.scale = Vector3(1.8, 0.5, 0.8)
-			s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 # ---------------------------------------------------------------- karakter
@@ -237,9 +241,13 @@ func _build_girl() -> void:
 	var shoe_m := _mat(Color(0.5, 0.3, 0.25), 0.6, 0.0, Color.BLACK, true, true)
 	var iris_m := _mat(Color(0.26, 0.4, 0.68))
 	var lash_m := _mat(Color(0.14, 0.09, 0.22))
+	var pupil_m := _mat(Color(0.1, 0.12, 0.32))
 	var shine := _mat(Color.WHITE, 0.3, 1.5, Color.WHITE)
 	var blush := _mat(Color(1.0, 0.55, 0.62), 0.5, 0.4, Color(1.0, 0.5, 0.6))
 	var mouth_m := _mat(Color(0.78, 0.28, 0.34))
+
+	for rm in [skin, shirt, skirt_m, hair_m, ribbon_m]:
+		rm.set_shader_parameter("rim_strength", 0.7)
 
 	var girl := Node3D.new()
 	girl.position = GIRL_POS + Vector3(0, 0.015, 0)
@@ -278,6 +286,9 @@ func _build_girl() -> void:
 		var iris := _sphere(head, 0.058, Vector3(0.115 * sx, -0.01, -0.285), iris_m)
 		iris.scale = Vector3(0.85, 1.3, 0.42)
 		irises.append(iris)
+		var pupil := _sphere(head, 0.03, Vector3(0.115 * sx, -0.018, -0.296), pupil_m)
+		pupil.scale = Vector3(0.8, 1.3, 0.4)
+		irises.append(pupil)
 		var lash := _box(head, Vector3(0.14, 0.014, 0.02), Vector3(0.115 * sx, 0.08, -0.287), lash_m)
 		lash.rotation_degrees = Vector3(0, 0, 12.0 * sx)
 		_sphere(head, 0.02, Vector3(0.115 * sx + 0.02, 0.03, -0.31), shine)
@@ -382,6 +393,7 @@ func _build_post() -> void:
 	m.shader = load("res://shaders/post.gdshader")
 	m.render_priority = 100
 	post.material_override = m
+	post_mat = m
 	cam.add_child(post)
 	post.position = Vector3(0, 0, -1)
 
@@ -458,6 +470,23 @@ func _update(time: float) -> void:
 		var u3 := smoothstep(12.3, 15.0, time)
 		cam.position = Vector3(0.9, 0.85, -3.3).lerp(Vector3(0.4, 1.25, -2.9), u3)
 		cam.look_at(Vector3(0.0, 1.45, -1.5))
+
+	# --- debu cahaya melayang
+	for m in motes:
+		var base: Vector3 = m.get_meta("base")
+		var ph: float = m.get_meta("ph")
+		m.position = base + Vector3(sin(time * 0.5 + ph) * 0.5, sin(time * 0.7 + ph * 1.3) * 0.3, sin(time * 0.4 + ph * 0.7) * 0.5)
+
+	# --- posisi matahari di layar untuk sinar dan lens flare
+	var far_pt := cam.global_position + sun.basis.z * 500.0
+	if cam.is_position_behind(far_pt):
+		post_mat.set_shader_parameter("sun_vis", 0.0)
+	else:
+		var vp := get_viewport().get_visible_rect().size
+		var suv := cam.unproject_position(far_pt) / vp
+		var edge := maxf(absf(suv.x - 0.5), absf(suv.y - 0.5)) * 2.0
+		post_mat.set_shader_parameter("sun_uv", suv)
+		post_mat.set_shader_parameter("sun_vis", 1.0 - smoothstep(0.9, 1.5, edge))
 
 	# --- fade masuk dan keluar
 	fade.color.a = maxf(1.0 - smoothstep(0.0, 0.6, time), smoothstep(14.2, 15.0, time))
