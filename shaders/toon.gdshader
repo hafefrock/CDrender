@@ -11,9 +11,37 @@ uniform float softness = 0.035;
 uniform vec4 rim_color : source_color = vec4(1.0, 0.85, 0.7, 1.0);
 uniform float rim_strength = 0.35;
 
+// Jendela gedung otomatis (opsional): isi window_grid = jumlah kolom, baris.
+// Hanya muncul di sisi depan (+Z) mesh kotak.
+uniform vec2 window_grid = vec2(0.0);
+uniform vec3 window_dark : source_color = vec3(0.35, 0.4, 0.6);
+uniform vec3 window_lit : source_color = vec3(1.0, 0.82, 0.5);
+uniform float window_lit_ratio = 0.22;
+
+varying vec3 v_nrm;
+
+float hash21(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+void vertex() {
+	v_nrm = NORMAL;
+}
+
 void fragment() {
-	ALBEDO = albedo_color.rgb;
-	EMISSION = emission_color.rgb * emission_energy;
+	vec3 alb = albedo_color.rgb;
+	vec3 emi = emission_color.rgb * emission_energy;
+	if (window_grid.x > 0.0 && v_nrm.z > 0.5) {
+		vec2 g = UV * window_grid;
+		vec2 cell = floor(g);
+		vec2 f = fract(g);
+		float w = step(0.22, f.x) * step(f.x, 0.78) * step(0.28, f.y) * step(f.y, 0.72);
+		float lit = step(1.0 - window_lit_ratio, hash21(cell));
+		alb = mix(alb, mix(window_dark, window_lit, lit), w);
+		emi += window_lit * lit * w * 0.9;
+	}
+	ALBEDO = alb;
+	EMISSION = emi;
 	ROUGHNESS = 1.0;
 }
 
