@@ -3,6 +3,18 @@ name: godot-render
 on:
   workflow_dispatch:
     inputs:
+      story:
+        description: "Cerita yang dirender"
+        type: choice
+        default: pesawat_kertas
+        options:
+          - pesawat_kertas   # gaya Shinkai (16:9)
+          - ps1_lorong       # horor PS1/VHS (4:3, ada suara)
+          - ps2_kabut        # horor PS2 berkabut (4:3, ada suara)
+          - story            # Kurir Kecil (gaya anime awal)
+      resolution:
+        description: "Resolusi (pesawat_kertas/story: 1280x720, ps1_lorong: 640x480, ps2_kabut: 960x720)"
+        default: "1280x720"
       frames:
         description: "Jumlah frame (30 fps, 450 = 15 detik)"
         default: "450"
@@ -44,14 +56,17 @@ jobs:
         run: |
           xvfb-run -a ./Godot_v${GODOT_VERSION}_linux.x86_64 --path . \
             --rendering-driver opengl3 \
+            --resolution ${{ github.event.inputs.resolution }} \
             --write-movie out.avi --fixed-fps 30 \
-            --quit-after ${{ github.event.inputs.frames }}
+            --quit-after ${{ github.event.inputs.frames }} \
+            -- story=${{ github.event.inputs.story }}
 
       - name: Konversi ke MP4
-        run: ffmpeg -y -i out.avi -c:v libx264 -pix_fmt yuv420p out.mp4
+        run: ffmpeg -y -i out.avi -c:v libx264 -pix_fmt yuv420p -c:a aac out.mp4
 
       - uses: actions/upload-artifact@v4
         with:
           name: video
           path: out.mp4
           retention-days: 30
+          
